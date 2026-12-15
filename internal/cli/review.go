@@ -254,7 +254,7 @@ func followReview(ctx context.Context, env *appEnv, reportID string, asJSON bool
 // followToEnd follows the review until it finishes, and on again when it
 // ended held but has been confirmed since; hold is why one still waits.
 func followToEnd(ctx context.Context, env *appEnv, reportID string, onProgress func(apiclient.ReviewProgress)) (apiclient.ReviewFinished, *apiclient.ReviewHold, error) {
-	for {
+	for follows := 1; ; follows++ {
 		finished, err := env.client.FollowReview(ctx, env.workspace, reportID, onProgress)
 		if err != nil || finished.Status != apiclient.PRStatusAwaitingConfirmation {
 			return finished, nil, err
@@ -267,8 +267,16 @@ func followToEnd(ctx context.Context, env *appEnv, reportID string, onProgress f
 		if page.Review.Held() {
 			return finished, page.Review.Hold, nil
 		}
+		if follows == maxHeldFollows {
+			env.render.Warn("the review was confirmed but its progress still reads held; follow it with abstr review --follow " + reportID)
+			return finished, nil, nil
+		}
 	}
 }
+
+// maxHeldFollows bounds how often followToEnd follows a review its progress
+// calls held while the review itself says it was confirmed.
+const maxHeldFollows = 3
 
 // heldReview is a review held over the review function cap as abstr review
 // shows it, and as its held event carries it.

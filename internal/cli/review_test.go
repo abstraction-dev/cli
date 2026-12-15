@@ -212,7 +212,7 @@ func TestShowHold(t *testing.T) {
 }
 
 // A follow that ends held reads the hold; one confirmed before that read
-// follows the run it started to its end.
+// follows the run it started to its end, a bounded number of times.
 func TestFollowToEnd(t *testing.T) {
 	for _, tc := range []struct {
 		name, review string
@@ -222,6 +222,7 @@ func TestFollowToEnd(t *testing.T) {
 	}{
 		{"held", `{"review":{"status":"AWAITING_CONFIRMATION","hold":{"functions":412,"cap":200,"waiting":true,"runId":"77"}}}`, 1, "AWAITING_CONFIRMATION", true},
 		{"confirmed since", `{"review":{"status":"IN_PROGRESS","hold":{"functions":412,"cap":200,"runId":"77","confirmedBy":"octocat"}}}`, 2, "COMPLETED", false},
+		{"progress stuck held", `{"review":{"status":"IN_PROGRESS","hold":{"functions":412,"cap":200,"runId":"77","confirmedBy":"octocat"}}}`, maxHeldFollows, "AWAITING_CONFIRMATION", false},
 	} {
 		follows := 0
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -229,7 +230,7 @@ func TestFollowToEnd(t *testing.T) {
 			case "/api/workspaces/ws/pr-reviews/41/progress":
 				follows++
 				status := "AWAITING_CONFIRMATION"
-				if follows > 1 {
+				if follows > 1 && tc.name != "progress stuck held" {
 					status = "COMPLETED"
 				}
 				w.Write([]byte("event: finished\ndata: {\"status\":\"" + status + "\"}\n\n"))
