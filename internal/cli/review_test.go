@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"flag"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/abstraction-dev/cli/internal/apiclient"
+	"github.com/abstraction-dev/cli/internal/render"
 )
 
 func TestGithubRepository(t *testing.T) {
@@ -176,5 +178,51 @@ func TestReviewTargetRefusesPreReviewIntentForAPullRequest(t *testing.T) {
 		if got, err := reviewTarget([]string{"https://github.com/a/b/pull/1"}, preReview, nil); err == nil {
 			t.Fatalf("pull request review with %+v was accepted as %+v", preReview, got)
 		}
+	}
+}
+
+func holdServer(t *testing.T, review string) *appEnv {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/workspaces/ws/pr-reviews/41" {
+			t.Errorf("read %s", r.URL.Path)
+		}
+		w.Write([]byte(review))
+	}))
+	t.Cleanup(server.Close)
+	var stderr bytes.Buffer
+	return &appEnv{client: apiclient.New(server.URL, "k"), render: render.New(&stderr, &stderr, nil), workspace: "ws"}
+}
+
+// A held review says why it waits, where it is and how to confirm it, in
+// place of findings.
+func TestShowHold(t *testing.T) {
+	env := holdServer(t, `{"review":{"id":"41","status":"AWAITING_CONFIRMATION","hold":{"functions":412,"cap":200,"waiting":true,"runId":"77"}}}`)
+	finished := apiclient.ReviewFinished{Status: "AWAITING_CONFIRMATION", URL: "https://app/r/41", Raw: []byte(`{"status":"AWAITING_CONFIRMATION","url":"https://app/r/41"}`)}
+
+	var out bytes.Buffer
+	if code := showHold(context.Background(), &out, env, "41", finished, false); code != exitRuntime {
+		t.Fatalf("exit %d", code)
+	}
+	want := "Review waiting for confirmation · 412 changed functions, over the cap of 200\nhttps://app/r/41\nConfirm it with: abstr review confirm 41\n"
+	if out.String() != want {
+		t.Fatalf("got %q, want %q", out.String(), want)
+	}
+
+	out.Reset()
+	showHold(context.Background(), &out, env, "41", finished, true)
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	wantHeld := `{"event":"held","data":{"reportId":"41","functions":412,"cap":200,"waiting":true,"runId":"77","confirmedBy":"","url":"https://app/r/41","confirm":"abstr review confirm 41"}}`
+	if len(lines) != 2 || !strings.HasPrefix(lines[0], `{"event":"finished"`) || lines[1] != wantHeld {
+		t.Fatalf("got %q", lines)
+	}
+}
+
+// Without its hold the review still says it waits and how to confirm it.
+func TestShowHoldWithoutTheHold(t *testing.T) {
+	env := holdServer(t, `{"review":{"id":"41","status":"AWAITING_CONFIRMATION"}}`)
+	var out bytes.Buffer
+	showHold(context.Background(), &out, env, "41", apiclient.ReviewFinished{Status: "AWAITING_CONFIRMATION"}, false)
+	if want := "Review waiting for confirmation\nConfirm it with: abstr review confirm 41\n"; out.String() != want {
+		t.Fatalf("got %q, want %q", out.String(), want)
 	}
 }

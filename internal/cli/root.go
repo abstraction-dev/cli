@@ -51,6 +51,8 @@ Usage:
   abstr review --follow <id>          Reattach to a running review.
   abstr review resolve <issue-id> --as <verdict>
                                       Rule on an issue: fixed, invalid, wont_fix, duplicate or open.
+  abstr review confirm [id] [--yes]   Start a review held over the organization's review function cap
+                                      (default: the current branch's held review). Asks first unless --yes.
   abstr login                         Store your API key and pick a workspace.
   abstr workspace [list|use <slug>]   Manage the current workspace.
   abstr config [path|show]            Inspect CLI configuration.

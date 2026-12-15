@@ -4,6 +4,7 @@ package apiclient
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -167,6 +168,20 @@ func (c *Client) getJSON(ctx context.Context, u string, out any) error {
 	return c.do(req, out)
 }
 
+// postJSON POSTs in as JSON to u and decodes its JSON reply into out.
+func (c *Client) postJSON(ctx context.Context, u string, in, out any) error {
+	body, err := json.Marshal(in)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	return c.do(req, out)
+}
+
 // do sends an authenticated request and decodes its JSON reply into out.
 func (c *Client) do(req *http.Request, out any) error {
 	c.auth(req)
@@ -191,18 +206,21 @@ func (c *Client) auth(req *http.Request) {
 }
 
 // errorFrom reads a refusal's message, from its plain-text body or a JSON
-// {"error": "..."} one.
+// {"error", "message", "code"} one, whose message is written for the person
+// and wins over the error's detail.
 func errorFrom(resp *http.Response) error {
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
-	msg := strings.TrimSpace(string(body))
+	apiErr := &APIError{Status: resp.StatusCode, Message: strings.TrimSpace(string(body))}
 	var wrapped struct {
-		Error string `json:"error"`
+		Error   string `json:"error"`
+		Message string `json:"message"`
+		Code    string `json:"code"`
 	}
-	if json.Unmarshal(body, &wrapped) == nil && wrapped.Error != "" {
-		msg = wrapped.Error
+	if json.Unmarshal(body, &wrapped) == nil && (wrapped.Error != "" || wrapped.Message != "") {
+		apiErr.Message, apiErr.Code = cmp.Or(wrapped.Message, wrapped.Error), wrapped.Code
 	}
-	if msg == "" {
-		msg = http.StatusText(resp.StatusCode)
+	if apiErr.Message == "" {
+		apiErr.Message = http.StatusText(resp.StatusCode)
 	}
-	return &APIError{Status: resp.StatusCode, Message: msg}
+	return apiErr
 }

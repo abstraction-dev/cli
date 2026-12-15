@@ -54,6 +54,10 @@ type listWorkspacesResponse struct {
 // IN_PROGRESS / COMPLETED / FAILED / CANCELLED), not a JOB_STATUS_* enum name.
 const PRStatusCompleted = "COMPLETED"
 
+// PRStatusAwaitingConfirmation is the status of a review held over its
+// organization's review function cap; it runs once someone confirms it.
+const PRStatusAwaitingConfirmation = "AWAITING_CONFIRMATION"
+
 // PRReview is one pull-request review from
 // GET /api/workspaces/{slug}/pr-reviews (protojson, camelCase). Only the fields
 // the CLI needs to list and validate a PR are decoded.
@@ -73,10 +77,27 @@ type PRReview struct {
 	ReportType string `json:"reportType"`
 	PRHeadRef  string `json:"prHeadRef"`
 	PRBaseRef  string `json:"prBaseRef"`
+	// Hold is set when the review function cap held the current attempt.
+	Hold *ReviewHold `json:"hold"`
+}
+
+// ReviewHold is a review attempt held over its organization's review function
+// cap: Functions changed functions against a cap of Cap.
+type ReviewHold struct {
+	Functions int  `json:"functions"`
+	Cap       int  `json:"cap"`
+	Waiting   bool `json:"waiting"`
+	// RunID is the run a confirmation names; 0 on list rows.
+	RunID int64 `json:"runId,string"`
+	// ConfirmedBy is who confirmed it; empty while it waits, and on list rows.
+	ConfirmedBy string `json:"confirmedBy"`
 }
 
 // Ready reports whether the review has finished and can be scoped against.
 func (r PRReview) Ready() bool { return r.Status == PRStatusCompleted }
+
+// Held reports whether the review waits for someone to confirm it.
+func (r PRReview) Held() bool { return r.Status == PRStatusAwaitingConfirmation }
 
 // IsBranch reports whether the review is a pre-review of a branch.
 func (r PRReview) IsBranch() bool { return r.ReportType == ReportTypeBranch }

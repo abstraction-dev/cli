@@ -165,3 +165,72 @@ func TestReviewIssueID(t *testing.T) {
 		t.Fatalf("got %s", out)
 	}
 }
+
+// A held review reads its hold, with protojson's stringified run id; a list
+// row without one has none.
+func TestReviewHold(t *testing.T) {
+	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/workspaces/ws/pr-reviews/41":
+			w.Write([]byte(`{"review":{"id":"41","status":"AWAITING_CONFIRMATION","hold":{"functions":412,"cap":200,"waiting":true,"runId":"77"}},"issues":[{"commentId":"4211"}]}`))
+		case "/api/workspaces/ws/pr-reviews":
+			w.Write([]byte(`{"reviews":[{"id":"41","status":"AWAITING_CONFIRMATION","hold":{"functions":412,"cap":200,"waiting":true}},{"id":"42","status":"COMPLETED"}]}`))
+		}
+	})
+
+	page, err := client.Review(context.Background(), "ws", "41")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hold := page.Review.Hold; !page.Review.Held() || hold == nil || *hold != (ReviewHold{Functions: 412, Cap: 200, Waiting: true, RunID: 77}) {
+		t.Fatalf("review %+v hold %+v", page.Review, hold)
+	}
+	if len(page.Issues) != 1 || page.Issues[0].IssueID != "4211" {
+		t.Fatalf("issues %+v", page.Issues)
+	}
+
+	reviews, err := client.PRReviews(context.Background(), "ws", "")
+	if err != nil || len(reviews) != 2 || reviews[0].Hold == nil || reviews[0].Hold.RunID != 0 || reviews[1].Hold != nil || reviews[1].Held() {
+		t.Fatalf("got %+v %v", reviews, err)
+	}
+}
+
+// A confirmation posts the held run's id to the review's confirm route; a run
+// that no longer waits answers confirmed false.
+func TestConfirmReview(t *testing.T) {
+	var gotPath string
+	var gotBody map[string]any
+	reply := `{"confirmed":true}`
+	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.Method + " " + r.URL.Path
+		json.NewDecoder(r.Body).Decode(&gotBody)
+		w.Write([]byte(reply))
+	})
+
+	confirmed, err := client.ConfirmReview(context.Background(), "ws", "41", 77)
+	if err != nil || !confirmed {
+		t.Fatalf("got %v %v", confirmed, err)
+	}
+	if gotPath != "POST /api/workspaces/ws/pr-reviews/41/confirm" || gotBody["runId"] != "77" {
+		t.Fatalf("request %s %v", gotPath, gotBody)
+	}
+
+	reply = `{}`
+	if confirmed, err := client.ConfirmReview(context.Background(), "ws", "41", 77); err != nil || confirmed {
+		t.Fatalf("not waiting: got %v %v", confirmed, err)
+	}
+}
+
+// A refusal reads as the message the server wrote for the person, with its
+// reason as the code; the error's detail is the fallback.
+func TestConfirmReviewRefused(t *testing.T) {
+	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte(`{"error":"usage limit reached for org 7","message":"Your organization has reached its usage limit.","code":"USAGE_LIMIT"}`))
+	})
+	_, err := client.ConfirmReview(context.Background(), "ws", "41", 77)
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusBadRequest || apiErr.Message != "Your organization has reached its usage limit." || apiErr.Code != "USAGE_LIMIT" {
+		t.Fatalf("got %#v", err)
+	}
+}
