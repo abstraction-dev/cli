@@ -169,8 +169,8 @@ func currentBranch() (repository, branch string, err error) {
 	return repository, branch, nil
 }
 
-// branchReviews are the workspace's reviews of the branch: its pull
-// request's in this repository, and the caller's pre-reviews of it.
+// branchReviews are the workspace's reviews of the branch in this
+// repository: its pull request's, and the caller's pre-reviews of it.
 func branchReviews(ctx context.Context, client *apiclient.Client, workspace, repository, branch string) ([]apiclient.PRReview, error) {
 	prs, err := client.PRReviews(ctx, workspace, branch)
 	if err != nil {
@@ -180,10 +180,9 @@ func branchReviews(ctx context.Context, client *apiclient.Client, workspace, rep
 	if err != nil {
 		return nil, err
 	}
-	prPrefix := "github.com/" + strings.ToLower(repository) + "/pull/"
 	var reviews []apiclient.PRReview
 	for _, review := range append(prs, pres...) {
-		if review.PRHeadRef == branch && (review.IsBranch() || strings.HasPrefix(normalizePRURL(review.PRURL), prPrefix)) {
+		if review.PRHeadRef == branch && strings.EqualFold(review.RepositoryName, repository) {
 			reviews = append(reviews, review)
 		}
 	}
@@ -216,7 +215,7 @@ func followReview(ctx context.Context, env *appEnv, reportID string, asJSON bool
 		onProgress = func(progress apiclient.ReviewProgress) { writeNDJSON(os.Stdout, "progress", progress.Raw) }
 	}
 
-	finished, err := env.client.FollowReview(ctx, env.workspace, reportID, onProgress)
+	finished, hold, err := followToEnd(ctx, env, reportID, onProgress)
 	if ctx.Err() != nil {
 		env.render.Info("Detached; the review keeps running. Reattach with: abstr review --follow " + reportID)
 		return exitInterrupt
@@ -225,7 +224,7 @@ func followReview(ctx context.Context, env *appEnv, reportID string, asJSON bool
 		return reportRunError(ctx, env, err)
 	}
 	if finished.Status == apiclient.PRStatusAwaitingConfirmation {
-		return showHold(ctx, os.Stdout, env, reportID, finished, asJSON)
+		return showHold(os.Stdout, reportID, finished, hold, asJSON)
 	}
 
 	issues, err := env.client.ReviewIssues(ctx, env.workspace, reportID)
@@ -252,6 +251,25 @@ func followReview(ctx context.Context, env *appEnv, reportID string, asJSON bool
 	return exitOK
 }
 
+// followToEnd follows the review until it finishes, and on again when it
+// ended held but has been confirmed since; hold is why one still waits.
+func followToEnd(ctx context.Context, env *appEnv, reportID string, onProgress func(apiclient.ReviewProgress)) (apiclient.ReviewFinished, *apiclient.ReviewHold, error) {
+	for {
+		finished, err := env.client.FollowReview(ctx, env.workspace, reportID, onProgress)
+		if err != nil || finished.Status != apiclient.PRStatusAwaitingConfirmation {
+			return finished, nil, err
+		}
+		page, err := env.client.Review(ctx, env.workspace, reportID)
+		if err != nil {
+			env.render.Warn("could not load why the review is held: " + err.Error())
+			return finished, nil, nil
+		}
+		if page.Review.Held() {
+			return finished, page.Review.Hold, nil
+		}
+	}
+}
+
 // heldReview is a review held over the review function cap as abstr review
 // shows it, and as its held event carries it.
 type heldReview struct {
@@ -263,14 +281,8 @@ type heldReview struct {
 
 // showHold says the review waits for confirmation, why, where it is and
 // the command that confirms it, in place of the findings it has none of.
-func showHold(ctx context.Context, w io.Writer, env *appEnv, reportID string, finished apiclient.ReviewFinished, asJSON bool) int {
-	held := heldReview{ReportID: reportID, URL: finished.URL, Confirm: "abstr review confirm " + reportID}
-	page, err := env.client.Review(ctx, env.workspace, reportID)
-	if err != nil {
-		env.render.Warn("could not load why the review is held: " + err.Error())
-	}
-	held.ReviewHold = page.Review.Hold
-
+func showHold(w io.Writer, reportID string, finished apiclient.ReviewFinished, hold *apiclient.ReviewHold, asJSON bool) int {
+	held := heldReview{ReportID: reportID, ReviewHold: hold, URL: finished.URL, Confirm: "abstr review confirm " + reportID}
 	if asJSON {
 		writeNDJSON(w, "finished", finished.Raw)
 		data, _ := json.Marshal(held)

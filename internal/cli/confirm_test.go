@@ -15,13 +15,13 @@ import (
 // the caller's pre-reviews of it; one that isn't held, or is another
 // repository's, is never picked.
 func TestHeldBranchReview(t *testing.T) {
-	branches := `[{"id":"13","prHeadRef":"feature","reportType":"BRANCH","status":"COMPLETED"}]`
+	branches := `[{"id":"14","repositoryName":"acme/web","prHeadRef":"feature","reportType":"BRANCH","status":"AWAITING_CONFIRMATION"},{"id":"13","repositoryName":"acme/api","prHeadRef":"feature","reportType":"BRANCH","status":"COMPLETED"}]`
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/workspaces/ws/pr-reviews":
 			w.Write([]byte(`{"reviews":[
-				{"id":"90","prUrl":"https://github.com/acme/other/pull/3","prHeadRef":"feature","reportType":"PR","status":"AWAITING_CONFIRMATION"},
-				{"id":"41","prUrl":"https://github.com/acme/api/pull/1","prHeadRef":"feature","reportType":"PR","status":"AWAITING_CONFIRMATION"}]}`))
+				{"id":"90","repositoryName":"acme/other","prHeadRef":"feature","reportType":"PR","status":"AWAITING_CONFIRMATION"},
+				{"id":"41","repositoryName":"acme/api","prHeadRef":"feature","reportType":"PR","status":"AWAITING_CONFIRMATION"}]}`))
 		case "/api/workspaces/ws/branch-reviews":
 			w.Write([]byte(`{"reviews":` + branches + `}`))
 		default:
@@ -34,11 +34,15 @@ func TestHeldBranchReview(t *testing.T) {
 	if got, err := heldBranchReview(context.Background(), client, "ws", "acme/api", "feature"); err != nil || got != "41" {
 		t.Fatalf("got %q %v, want 41", got, err)
 	}
-	if _, err := heldBranchReview(context.Background(), client, "ws", "acme/web", "feature"); err == nil || !strings.Contains(err.Error(), "no review of feature is waiting") {
+	if _, err := heldBranchReview(context.Background(), client, "ws", "acme/lib", "feature"); err == nil || !strings.Contains(err.Error(), "no review of feature is waiting") {
 		t.Fatalf("got %v, want none waiting", err)
 	}
 
-	branches = `[{"id":"13","prHeadRef":"feature","reportType":"BRANCH","status":"AWAITING_CONFIRMATION"}]`
+	if got, err := heldBranchReview(context.Background(), client, "ws", "acme/web", "feature"); err != nil || got != "14" {
+		t.Fatalf("got %q %v, want 14", got, err)
+	}
+
+	branches = `[{"id":"13","repositoryName":"acme/api","prHeadRef":"feature","reportType":"BRANCH","status":"AWAITING_CONFIRMATION"}]`
 	if _, err := heldBranchReview(context.Background(), client, "ws", "acme/api", "feature"); err == nil || !strings.Contains(err.Error(), "reviews 41, 13 of feature") {
 		t.Fatalf("got %v, want both named", err)
 	}

@@ -49,19 +49,19 @@ func TestCheckRuling(t *testing.T) {
 }
 
 // The review holding the issue is picked among this repository's PR reviews
-// and the caller's pre-reviews of the branch; another repository's PR review
-// of a same-named branch is never read.
+// and the caller's pre-reviews of the branch; another repository's review of
+// a same-named branch is never read.
 func TestIssueReview(t *testing.T) {
 	var read []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/workspaces/ws/pr-reviews":
 			w.Write([]byte(`{"reviews":[
-				{"id":"90","prUrl":"https://github.com/acme/other/pull/3","prHeadRef":"feature","reportType":"PR"},
-				{"id":"80","prUrl":"https://github.com/acme/api/pull/2","prHeadRef":"feature-two","reportType":"PR"},
-				{"id":"41","prUrl":"https://github.com/Acme/API/pull/1","prHeadRef":"feature","reportType":"PR"}]}`))
+				{"id":"90","repositoryName":"acme/other","prHeadRef":"feature","reportType":"PR"},
+				{"id":"80","repositoryName":"acme/api","prHeadRef":"feature-two","reportType":"PR"},
+				{"id":"41","repositoryName":"Acme/API","prHeadRef":"feature","reportType":"PR"}]}`))
 		case "/api/workspaces/ws/branch-reviews":
-			w.Write([]byte(`{"reviews":[{"id":"13","prHeadRef":"feature","reportType":"BRANCH"},{"id":"12","prHeadRef":"feature","reportType":"BRANCH"}]}`))
+			w.Write([]byte(`{"reviews":[{"id":"14","repositoryName":"acme/other","prHeadRef":"feature","reportType":"BRANCH"},{"id":"13","repositoryName":"acme/api","prHeadRef":"feature","reportType":"BRANCH"},{"id":"12","repositoryName":"acme/api","prHeadRef":"feature","reportType":"BRANCH"}]}`))
 		case "/api/workspaces/ws/pr-reviews/41":
 			read = append(read, "41")
 			w.Write([]byte(`{"issues":[{"commentId":"4100"}]}`))
@@ -83,7 +83,7 @@ func TestIssueReview(t *testing.T) {
 			t.Errorf("issue %s: got %q %v, want %s", issueID, got, err, want)
 		}
 	}
-	if slices.Contains(read, "90") {
+	if slices.Contains(read, "90") || slices.Contains(read, "14") {
 		t.Errorf("read another repository's review: %v", read)
 	}
 	if _, err := issueReview(context.Background(), client, "ws", "acme/api", "feature", "9999"); err == nil || !strings.Contains(err.Error(), "has issue #9999") {

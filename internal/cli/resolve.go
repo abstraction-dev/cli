@@ -108,8 +108,8 @@ func checkRuling(target string, ruling *apiclient.Ruling) (string, error) {
 	return id[1], nil
 }
 
-// issueReview is the review of the branch that holds the issue. Pre-reviews
-// name no repository, so the issue is what tells them apart.
+// issueReview is the review of the branch that holds the issue, among its
+// pull request's and the caller's pre-reviews of it.
 func issueReview(ctx context.Context, client *apiclient.Client, workspace, repository, branch, issueID string) (string, error) {
 	candidates, err := branchReviews(ctx, client, workspace, repository, branch)
 	if err != nil {

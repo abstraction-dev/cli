@@ -77,6 +77,8 @@ type PRReview struct {
 	ReportType string `json:"reportType"`
 	PRHeadRef  string `json:"prHeadRef"`
 	PRBaseRef  string `json:"prBaseRef"`
+	// RepositoryName is the repository's owner/name; set on list rows only.
+	RepositoryName string `json:"repositoryName"`
 	// Hold is set when the review function cap held the current attempt.
 	Hold *ReviewHold `json:"hold"`
 }
