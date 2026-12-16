@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"flag"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/abstraction-dev/cli/internal/apiclient"
+	"github.com/abstraction-dev/cli/internal/render"
 )
 
 func TestGithubRepository(t *testing.T) {
@@ -175,6 +177,74 @@ func TestReviewTargetRefusesPreReviewIntentForAPullRequest(t *testing.T) {
 	for _, preReview := range []apiclient.StartReviewRequest{{Title: "Retry uploads"}, {Description: "Uploads retry on a 503."}} {
 		if got, err := reviewTarget([]string{"https://github.com/a/b/pull/1"}, preReview, nil); err == nil {
 			t.Fatalf("pull request review with %+v was accepted as %+v", preReview, got)
+		}
+	}
+}
+
+// A held review says why it waits, where it is and how to confirm it, in
+// place of findings.
+func TestShowHold(t *testing.T) {
+	hold := &apiclient.ReviewHold{Functions: 412, Cap: 200, Waiting: true, RunID: 77}
+	finished := apiclient.ReviewFinished{Status: "AWAITING_CONFIRMATION", URL: "https://app/r/41", Raw: []byte(`{"status":"AWAITING_CONFIRMATION","url":"https://app/r/41"}`)}
+
+	var out bytes.Buffer
+	if code := showHold(&out, "41", finished, hold, false); code != exitRuntime {
+		t.Fatalf("exit %d", code)
+	}
+	want := "Review waiting for confirmation · 412 changed functions, over the cap of 200\nhttps://app/r/41\nConfirm it with: abstr review confirm 41\n"
+	if out.String() != want {
+		t.Fatalf("got %q, want %q", out.String(), want)
+	}
+
+	out.Reset()
+	showHold(&out, "41", finished, hold, true)
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	wantHeld := `{"event":"held","data":{"reportId":"41","functions":412,"cap":200,"waiting":true,"runId":"77","confirmedBy":"","url":"https://app/r/41","confirm":"abstr review confirm 41"}}`
+	if len(lines) != 2 || !strings.HasPrefix(lines[0], `{"event":"finished"`) || lines[1] != wantHeld {
+		t.Fatalf("got %q", lines)
+	}
+
+	out.Reset()
+	showHold(&out, "41", apiclient.ReviewFinished{Status: "AWAITING_CONFIRMATION"}, nil, false)
+	if want := "Review waiting for confirmation\nConfirm it with: abstr review confirm 41\n"; out.String() != want {
+		t.Fatalf("without the hold: got %q, want %q", out.String(), want)
+	}
+}
+
+// A follow that ends held reads the hold; one confirmed before that read
+// follows the run it started to its end, a bounded number of times.
+func TestFollowToEnd(t *testing.T) {
+	for _, tc := range []struct {
+		name, review string
+		follows      int
+		status       string
+		held         bool
+	}{
+		{"held", `{"review":{"status":"AWAITING_CONFIRMATION","hold":{"functions":412,"cap":200,"waiting":true,"runId":"77"}}}`, 1, "AWAITING_CONFIRMATION", true},
+		{"confirmed since", `{"review":{"status":"IN_PROGRESS","hold":{"functions":412,"cap":200,"runId":"77","confirmedBy":"octocat"}}}`, 2, "COMPLETED", false},
+		{"progress stuck held", `{"review":{"status":"IN_PROGRESS","hold":{"functions":412,"cap":200,"runId":"77","confirmedBy":"octocat"}}}`, maxHeldFollows, "AWAITING_CONFIRMATION", false},
+	} {
+		follows := 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/workspaces/ws/pr-reviews/41/progress":
+				follows++
+				status := "AWAITING_CONFIRMATION"
+				if follows > 1 && tc.name != "progress stuck held" {
+					status = "COMPLETED"
+				}
+				w.Write([]byte("event: finished\ndata: {\"status\":\"" + status + "\"}\n\n"))
+			case "/api/workspaces/ws/pr-reviews/41":
+				w.Write([]byte(tc.review))
+			}
+		}))
+		var stderr bytes.Buffer
+		env := &appEnv{client: apiclient.New(server.URL, "k"), render: render.New(&stderr, &stderr, nil), workspace: "ws"}
+
+		finished, hold, err := followToEnd(context.Background(), env, "41", func(apiclient.ReviewProgress) {})
+		server.Close()
+		if err != nil || follows != tc.follows || finished.Status != tc.status || (hold != nil) != tc.held {
+			t.Errorf("%s: got %d follows, %+v, hold %+v, %v", tc.name, follows, finished, hold, err)
 		}
 	}
 }

@@ -1,7 +1,6 @@
 package apiclient
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -113,8 +112,19 @@ func (i ReviewIssue) Open() bool {
 	return i.State == "ACTIVE" && !i.PreReview && i.HiddenBy == ""
 }
 
-type getReviewResponse struct {
+// ReviewPage is a review as its page in the app reads it: the review and
+// every finding any of its runs raised, in rank order.
+type ReviewPage struct {
+	Review PRReview      `json:"review"`
 	Issues []ReviewIssue `json:"issues"`
+}
+
+type confirmRequest struct {
+	RunID int64 `json:"runId,string"`
+}
+
+type confirmResponse struct {
+	Confirmed bool `json:"confirmed"`
 }
 
 // Ruling is a verdict on one issue. DuplicateOf names the original of a
@@ -131,17 +141,8 @@ type rulingResponse struct {
 
 // StartReview starts a review in the workspace.
 func (c *Client) StartReview(ctx context.Context, workspace string, start StartReviewRequest) (StartedReview, error) {
-	body, err := json.Marshal(start)
-	if err != nil {
-		return StartedReview{}, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.workspaceURL(workspace, "/reviews"), bytes.NewReader(body))
-	if err != nil {
-		return StartedReview{}, err
-	}
-	req.Header.Set("Content-Type", "application/json")
 	var out StartedReview
-	err = c.do(req, &out)
+	err := c.postJSON(ctx, c.workspaceURL(workspace, "/reviews"), start, &out)
 	return out, err
 }
 
@@ -157,29 +158,35 @@ func (c *Client) BranchReviews(ctx context.Context, workspace string) ([]PRRevie
 	return out.Reviews, err
 }
 
+// Review reads a review and its findings.
+func (c *Client) Review(ctx context.Context, workspace, reportID string) (ReviewPage, error) {
+	var out ReviewPage
+	err := c.getJSON(ctx, c.workspaceURL(workspace, "/pr-reviews/"+url.PathEscape(reportID)), &out)
+	return out, err
+}
+
 // ReviewIssues lists a review's findings, in rank order.
 func (c *Client) ReviewIssues(ctx context.Context, workspace, reportID string) ([]ReviewIssue, error) {
-	var out getReviewResponse
-	err := c.getJSON(ctx, c.workspaceURL(workspace, "/pr-reviews/"+url.PathEscape(reportID)), &out)
-	return out.Issues, err
+	page, err := c.Review(ctx, workspace, reportID)
+	return page.Issues, err
+}
+
+// ConfirmReview starts the held review's run runID, as the app's Confirm
+// button does: false when that run no longer waits. Other refusals are an
+// *APIError whose Code names the reason.
+func (c *Client) ConfirmReview(ctx context.Context, workspace, reportID string, runID int64) (bool, error) {
+	var out confirmResponse
+	err := c.postJSON(ctx, c.workspaceURL(workspace, "/pr-reviews/"+url.PathEscape(reportID)+"/confirm"), confirmRequest{RunID: runID}, &out)
+	return out.Confirmed, err
 }
 
 // RuleOnIssue rules on an issue as the caller, as a click in the app
 // does, and returns the issue as the ruling left it, nil when the server
 // could not read it back.
 func (c *Client) RuleOnIssue(ctx context.Context, workspace, reportID, issueID string, ruling Ruling) (*ReviewIssue, error) {
-	body, err := json.Marshal(ruling)
-	if err != nil {
-		return nil, err
-	}
 	path := "/pr-reviews/" + url.PathEscape(reportID) + "/findings/" + url.PathEscape(issueID) + "/verdict"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.workspaceURL(workspace, path), bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
 	var out rulingResponse
-	err = c.do(req, &out)
+	err := c.postJSON(ctx, c.workspaceURL(workspace, path), ruling, &out)
 	return out.Issue, err
 }
 

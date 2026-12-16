@@ -6,10 +6,12 @@ import (
 )
 
 // APIError is a non-2xx HTTP response (or a streamed `error` frame, with
-// Status 0). Message carries the server's plain-text body.
+// Status 0): the server's message for the person, and the Code it names a
+// refusal by, such as USAGE_LIMIT.
 type APIError struct {
 	Status  int
 	Message string
+	Code    string
 }
 
 func (e *APIError) Error() string {

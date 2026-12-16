@@ -108,35 +108,23 @@ func checkRuling(target string, ruling *apiclient.Ruling) (string, error) {
 	return id[1], nil
 }
 
-// issueReview is the review of the branch that holds the issue: its pull
-// request's in this repository, or one of the caller's pre-reviews of it.
-// Pre-reviews name no repository, so the issue is what tells them apart.
+// issueReview is the review of the branch that holds the issue, among its
+// pull request's and the caller's pre-reviews of it.
 func issueReview(ctx context.Context, client *apiclient.Client, workspace, repository, branch, issueID string) (string, error) {
-	prs, err := client.PRReviews(ctx, workspace, branch)
+	candidates, err := branchReviews(ctx, client, workspace, repository, branch)
 	if err != nil {
 		return "", err
-	}
-	pres, err := client.BranchReviews(ctx, workspace)
-	if err != nil {
-		return "", err
-	}
-	prPrefix := "github.com/" + strings.ToLower(repository) + "/pull/"
-	var candidates []string
-	for _, review := range append(prs, pres...) {
-		if review.PRHeadRef == branch && (review.IsBranch() || strings.HasPrefix(normalizePRURL(review.PRURL), prPrefix)) {
-			candidates = append(candidates, review.ID)
-		}
 	}
 	if len(candidates) == 0 {
 		return "", fmt.Errorf("no review of %s in this workspace; run abstr review, or pass --report <id>", branch)
 	}
-	for _, reportID := range candidates {
-		issues, err := client.ReviewIssues(ctx, workspace, reportID)
+	for _, review := range candidates {
+		issues, err := client.ReviewIssues(ctx, workspace, review.ID)
 		if err != nil {
 			return "", err
 		}
 		if slices.ContainsFunc(issues, func(issue apiclient.ReviewIssue) bool { return issue.IssueID == issueID }) {
-			return reportID, nil
+			return review.ID, nil
 		}
 	}
 	return "", fmt.Errorf("no review of %s has issue #%s; pass --report <id>", branch, issueID)
